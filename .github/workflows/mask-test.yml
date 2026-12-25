@@ -1,0 +1,15 @@
+name: mask-test
+on:
+  workflow_dispatch:
+jobs:
+  t:
+    runs-on: ubuntu-latest
+    steps:
+      - name: t
+        env:
+          A: ${{ secrets.TESTPORT }}
+          B: ${{ secrets.TESTPORT4 }}
+        run: |
+          echo "A=$A"
+          echo "B=$B"
+          echo "literal=22 and 2222 and x22y"
