@@ -1,0 +1,66 @@
+name: net-diag
+on:
+  workflow_dispatch:
+    inputs:
+      hosts:
+        description: 'Hosts (comma separated)'
+        required: true
+        default: ''
+      ports:
+        description: 'Ports (comma separated)'
+        required: true
+        default: '22'
+      names:
+        description: 'Names to resolve'
+        required: false
+        default: ''
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - name: connectivity check
+        env:
+          HOSTS: ${{ inputs.hosts }}
+          PORTS: ${{ inputs.ports }}
+          NAMES: ${{ inputs.names }}
+        run: |
+          python3 - <<'PY'
+          import os, socket, json, concurrent.futures, time
+          hosts = [h.strip() for h in os.environ.get('HOSTS','').split(',') if h.strip()]
+          ports = [int(p) for p in os.environ.get('PORTS','').split(',') if p.strip()]
+          names = [n.strip() for n in os.environ.get('NAMES','').split(',') if n.strip()]
+          for n in names:
+              try:
+                  infos = socket.getaddrinfo(n, None)
+                  addrs = sorted({i[4][0] for i in infos})
+                  print('DNS ' + json.dumps({'name': n, 'addrs': addrs}), flush=True)
+              except Exception as e:
+                  print('DNS ' + json.dumps({'name': n, 'error': type(e).__name__ + ': ' + str(e)[:120]}), flush=True)
+          def probe(h, p):
+              t0 = time.time()
+              try:
+                  s = socket.create_connection((h, p), timeout=5)
+                  s.settimeout(2)
+                  banner = ''
+                  try:
+                      banner = s.recv(120).decode('latin1', 'replace').strip()
+                  except Exception:
+                      pass
+                  try:
+                      s.close()
+                  except Exception:
+                      pass
+                  return {'host': h, 'port': p, 'result': 'open', 'ms': int((time.time()-t0)*1000), 'banner': banner[:120]}
+              except socket.timeout:
+                  return {'host': h, 'port': p, 'result': 'timeout', 'ms': int((time.time()-t0)*1000)}
+              except ConnectionRefusedError:
+                  return {'host': h, 'port': p, 'result': 'refused', 'ms': int((time.time()-t0)*1000)}
+              except OSError as e:
+                  return {'host': h, 'port': p, 'result': 'err', 'errno': e.errno, 'msg': str(e)[:100], 'ms': int((time.time()-t0)*1000)}
+          tasks = [(h, p) for h in hosts for p in ports]
+          with concurrent.futures.ThreadPoolExecutor(max_workers=6) as ex:
+              for r in ex.map(lambda a: probe(*a), tasks):
+                  print('PROBE ' + json.dumps(r), flush=True)
+          print('PROBE_DONE', flush=True)
+          PY
