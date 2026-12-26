@@ -1,0 +1,46 @@
+name: proto8880
+on:
+  workflow_dispatch:
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - name: probe
+        run: |
+          python3 - <<'PY'
+          import json, time, socket, urllib.request
+          UA="Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
+          def emit(tag,obj): print(tag+' '+json.dumps(obj), flush=True)
+          payloads={'redis_ping':b'PING\r\n','http10':b'GET / HTTP/1.0\r\nHost: 136.243.59.239\r\n\r\n','newline':b'\n','tls':None,'empty_read':b''}
+          for name,pl in payloads.items():
+              t0=time.time()
+              try:
+                  s=socket.create_connection(('136.243.59.239',8880),timeout=8); s.settimeout(8)
+                  if name=='tls':
+                      import ssl
+                      ctx=ssl.create_default_context(); ctx.check_hostname=False; ctx.verify_mode=ssl.CERT_NONE
+                      ss=ctx.wrap_socket(s,server_hostname='136.243.59.239')
+                      emit('P8880',{'probe':name,'ms':int((time.time()-t0)*1000),'tls':ss.version(),'cipher':str(ss.cipher())})
+                      ss.close(); time.sleep(1.5); continue
+                  if pl: s.sendall(pl)
+                  data=s.recv(1024); s.close()
+                  emit('P8880',{'probe':name,'ms':int((time.time()-t0)*1000),'data':data.decode('latin1','replace')[:500]})
+              except Exception as e:
+                  emit('P8880',{'probe':name,'ms':int((time.time()-t0)*1000),'err':type(e).__name__+': '+str(e)[:120]})
+              time.sleep(1.5)
+          # bodies of /api and /admin 404 on 80
+          for p in ['/api','/admin']:
+              try:
+                  req=urllib.request.Request(f'http://136.243.59.239:80{p}', headers={'User-Agent':UA})
+                  r=urllib.request.urlopen(req, timeout=12)
+                  body=r.read(1200).decode('utf-8','replace')
+                  emit('B404',{'path':p,'status':r.status,'body':body})
+              except Exception as e:
+                  body=''
+                  try: body=e.read(1200).decode('utf-8','replace')
+                  except Exception: pass
+                  emit('B404',{'path':p,'status':getattr(e,'code',None),'hdrs':dict(getattr(e,'headers',{}) or {}),'body':body})
+              time.sleep(1.5)
+          emit('ALL_DONE',{})
+          PY
